@@ -95,6 +95,7 @@ namespace SpleefResurgence.Game
             if (result.isSuicide)
             {
                 TShock.Utils.Broadcast("suicide dumasses", Color.White);
+                Ready();
                 return;
             }
 
