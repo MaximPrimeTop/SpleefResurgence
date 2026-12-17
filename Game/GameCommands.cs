@@ -8,389 +8,402 @@ namespace SpleefResurgence.Game
     {
         public static List<SpleefGame> Games = new();
 
-        public static void GameCommand(CommandArgs args) // i think this needs a rewrite for it to properly work with multiple games zzz
+        public static Dictionary<string, int> HosterCurrentGameIds = new();
+        
+        public static void GameCommand(CommandArgs args)
         {
             if (args.Parameters.Count < 1)
             {
                 args.Player.SendErrorMessage("erm no");
                 return;
             }
-
-            switch (args.Parameters[0])
+            var player = args.Player;
+            string username = player.Account.Name;
+            
+            switch (args.Parameters[0]) // subcommands not requiring a game active
             {
                 case "help":
-                    args.Player.SendInfoMessage("/game list (gimmick, template, map <templatename>)");
-                    args.Player.SendInfoMessage("/game template <templateName> [isJoinable] [isBettable] - creates a new game. By default it's joinable and people can't place bets(bets aren't implemented yet).");
-                    args.Player.SendMessage("these commands only work if there's a game going on!", Color.OrangeRed);
-                    args.Player.SendInfoMessage("/game start <gimmickAmount> <list gimmicks> <map> or /game start <gimmick> <map> or  - starts a round");
-                    args.Player.SendInfoMessage("/game stop - ends the game (alias /game end), however if there's a round active, stops the round.");
-                    args.Player.SendInfoMessage("/game add <playername> - adds a player to the ongoing game");
-                    args.Player.SendInfoMessage("/game remove <playername> - removes a player from the game");
-                    args.Player.SendInfoMessage("/game score - shows the current score");
-                    args.Player.SendInfoMessage("/game edit score/payout <playername> <amount> - changes the player's score by the given amount");
-                    args.Player.SendInfoMessage("/game bet open/close/off/pay - opens/closes bets, turns them off completely or pays out the bets immediately");
-                    args.Player.SendInfoMessage("/game reload - reloads stuff duh, useful for bet payouts in 1v1s");
-                    break;
-                case "list": // /game list (gimmick, template, map <templatename>)
+                    SendHelp(args.Player);
+                    return;
+                case "list":
                     if (args.Parameters.Count < 2)
                     {
                         args.Player.SendErrorMessage("you need to specify what you want to list!");
-                        args.Player.SendInfoMessage("/game list (gimmick, template, map <templatename>)");
+                        args.Player.SendInfoMessage("Usage: /game list (gimmick, template, map <templatename>)");
                         return;
                     }
-                    switch (args.Parameters[1])
-                    {
-                        case "gimmick":
-                            List<string> gimmicksList = GameConfig.GimmickJson.ListGimmickNames();
-                            args.Player.SendMessage("Gimmicks:", Color.OrangeRed);
-                            args.Player.SendInfoMessage(string.Join(", ", gimmicksList));
-                            break;
-                        case "template":
-                            List<string> templates = GameConfig.ArenaJson.ListArenaNames();
-                            args.Player.SendMessage("Templates:", Color.OrangeRed);
-                            args.Player.SendInfoMessage(string.Join(", ", templates));
-                            break;
-                        case "map":
-                            if (args.Parameters.Count < 3)
-                            {
-                                foreach (string arenaName in ArenaJson.ListArenaNames())
-                                {
-                                    List<string> mapsList = MapJson.ListMapNames(arenaName);
-                                    args.Player.SendMessage($"{arenaName}:", Color.OrangeRed);
-                                    args.Player.SendInfoMessage(string.Join(", ", mapsList));
-                                }
-                                return;
-                            }
-                            string templateNameToList = args.Parameters[2];
-                            List<string> maps = GameConfig.MapJson.ListMapNames(templateNameToList);
-                            args.Player.SendMessage($"Maps for template {templateNameToList}:", Color.OrangeRed);
-                            args.Player.SendInfoMessage(string.Join(", ", maps));
-                            break;
-                        default:
-                            args.Player.SendErrorMessage("invalid list type! Use gimmick, template or map.");
-                            break;
-                    }
-                    break;
+                    ListStuff(args);
+                    return;
                 case "template":
                     if (args.Parameters.Count < 2)
                     {
-                        args.Player.SendErrorMessage("you need to specify a template name");
+                        args.Player.SendErrorMessage("Usage: /game template <templatename> [-join] [-nojoin] [-bet] [-nobet]");
                         return;
                     }
-                    string templateName = args.Parameters[1];
-                    bool isJoinable = true;
-                    bool isBettable = false;
+                    GameTemplate(args);
+                    return;
+                case "switch":
+                    if (args.Parameters.Count < 2)
+                    {
+                        args.Player.SendErrorMessage("Usage: /game switch <gameId>");
+                        return;
+                    }
 
-                    Arena arena = ArenaJson.LoadArena(templateName);
-                    SpleefGame game = new SpleefGame(arena, args.Player.Account.Name, isJoinable, isBettable);
-                    Games.Add(game);
-                    args.Player.SendSuccessMessage($"created a new game with the name {templateName}! It has the id {Games.Count - 1}");
+                    if (!int.TryParse(args.Parameters[1], out int gameId) || gameId < 0 || gameId >= Games.Count)
+                    {
+                        args.Player.SendErrorMessage("Invalid game id");
+                        return;
+                    }
+
+                    HosterCurrentGameIds[username] = gameId;
+                    player.SendSuccessMessage($"You're now hosting the game with id {gameId}!");
+                    return;
+                default:
                     break;
-                case "start": // /game start <map> <gimmicks>
+            }
 
+            SpleefGame game = FindGame(username);
+
+            if (game == null)
+            {
+                args.Player.SendErrorMessage("Couldn't find a game that you can host.");
+                return;
+            }
+
+            switch (args.Parameters[0]) // subcommands that interact with the game
+            {
+                case "start":
                     if (args.Parameters.Count < 3)
                     {
-                        args.Player.SendErrorMessage("you need to specify the map and the gimmicks");
+                        args.Player.SendErrorMessage("Usage: /game start <map> <gimmick1> [gimmick2] [gimmick3] ... [gimmickn]");
                         return;
                     }
-
-                    if (Games.Count == 0)
-                    {
-                        args.Player.SendErrorMessage("there's no game going on");
-                        return;
-                    }
-
-                    if (!Games.Exists(game => game.isPlayerHoster(args.Player)))
-                    {
-                        args.Player.SendErrorMessage("You aren't a hoster in any of the maps!");
-                        return;
-                    }
-
-                    SpleefGame currentGame = Games.Find(game => game.isPlayerHoster(args.Player));
-                    if (currentGame.isRound)
-                    {
-                        args.Player.SendErrorMessage("there's already a round going on!");
-                        return;
-                    }
-
-                    if (currentGame.Players.Count < 2)
-                    {
-                        args.Player.SendErrorMessage("there needs to be at least 2 players in the game to start a round!");
-                        return;
-                    }
-
-                    string mapName = args.Parameters[1];
-                    int mapID;
-                    if (int.TryParse(mapName, out mapID))
-                    {
-                        if (mapID < 0 || mapID >= currentGame.Arena.Maps.Count)
-                        {
-                            args.Player.SendErrorMessage("invalid map id!");
-                            return;
-                        }
-                        mapName = currentGame.Arena.MapNames[mapID];
-                    }
-                    List<Gimmick> gimmicks = new List<Gimmick>();
-                    for (int i = 2; i < args.Parameters.Count; i++)
-                    {
-                        string gimmickName = args.Parameters[i];
-                        Gimmick gimmick;
-                        if (int.TryParse(gimmickName, out int gimmickID))
-                        {
-                            if (gimmickID < 0 || gimmickID >= currentGame.Gimmicks.Count)
-                            {
-                                args.Player.SendErrorMessage("invalid gimmick id!");
-                                return;
-                            }
-                            gimmick = currentGame.Gimmicks.ToList()[gimmickID].Value;
-                        }
-                        else
-                            gimmick = currentGame.Gimmicks[gimmickName];
-                        if (gimmick == null)
-                        {
-                            args.Player.SendErrorMessage($"Gimmick {gimmickName} not found!");
-                            return;
-                        }
-                        gimmicks.Add(gimmick);
-                    }
-                    currentGame.StartRound(gimmicks, mapName);
+                    GameStart(game, args);
                     break;
                 case "stop":
                 case "end":
-                    if (Games.Count == 0)
-                    {
-                        args.Player.SendErrorMessage("there's no game going on");
-                        return;
-                    }
-
-                    if (Games.Exists(game => game.isPlayerHoster(args.Player)))
-                    {
-                        SpleefGame gameToStop = Games.Find(game => game.isPlayerHoster(args.Player));
-
-                        if (gameToStop.isRound)
-                        {
-                            TShock.Utils.Broadcast("The round has been forcefully ended by a hoster!", Color.BlueViolet);
-                            gameToStop.ForceStopRound();
-                        }
-                        else
-                        {
-                            TShock.Utils.Broadcast("The game has been forcefully ended by a hoster!", Color.BlueViolet);
-                            gameToStop.EndGame();
-                            Games.Remove(gameToStop);
-                        }
-                    }
-                    else
-                        args.Player.SendErrorMessage("You aren't a hoster in any of the maps!");
+                    GameStop(game, args);
                     break;
-                case "add": // /game add <playername>
-                    if (Games.Count == 0)
-                    {
-                        args.Player.SendErrorMessage("there's no game going on");
-                        return;
-                    }
-
+                case "add":
                     if (args.Parameters.Count < 2)
                     {
-                        args.Player.SendErrorMessage("not enough parameters!");
-                        args.Player.SendInfoMessage("/game add <playername>");
+                        args.Player.SendInfoMessage("Usage: /game add <playername>");
                         return;
                     }
-
-                    if (Games.Exists(game => game.isPlayerHoster(args.Player)))
-                    {
-                        SpleefGame gameToAdd = Games.Find(game => game.isPlayerHoster(args.Player));
-                        string playerNameToAdd = string.Join(" ", args.Parameters.Skip(1));
-
-                        if (!SpleefGame.isPlayerOnline(playerNameToAdd, out TSPlayer playerToAdd))
-                        {
-                            args.Player.SendErrorMessage("this player isn't online");
-                            return;
-                        }
-
-                        if (gameToAdd.Players.Exists(p => p.Name == playerToAdd.Name && p.isIngame))
-                        {
-                            args.Player.SendErrorMessage("this player is already in the game!");
-                            return;
-                        }
-                        gameToAdd.AddPlayer(playerToAdd.Name, playerToAdd.Account.Name);
-                    }
-                    else
-                        args.Player.SendErrorMessage("You aren't a hoster in any of the maps!");
+                    GameAddPlayer(game, args);
                     break;
-                case "remove": // /game remove <playername>
-                    if (Games.Count == 0)
-                    {
-                        args.Player.SendErrorMessage("there's no game going on");
-                        return;
-                    }
-
+                case "remove":
                     if (args.Parameters.Count < 2)
                     {
-                        args.Player.SendErrorMessage("not enough parameters!");
-                        args.Player.SendInfoMessage("/game remove <playername>");
+                        args.Player.SendInfoMessage("Usage: /game remove <playername>");
                         return;
                     }
-
-                    if (Games.Exists(game => game.isPlayerHoster(args.Player)))
-                    {
-                        SpleefGame gameToRemove = Games.Find(game => game.isPlayerHoster(args.Player));
-                        string playerNameToRemove = string.Join(" ", args.Parameters.Skip(1));
-
-                        if (!SpleefGame.isPlayerOnline(playerNameToRemove, out TSPlayer playerToRemove))
-                        {
-                            if (gameToRemove.Players.Exists(p => p.Name == playerNameToRemove))
-                            {
-                                Player player = gameToRemove.Players.Find(p => p.Name == playerNameToRemove);
-                                gameToRemove.RemovePlayer(playerNameToRemove, player.AccountName);
-                                return;
-                            }
-                            args.Player.SendErrorMessage("this player isn't online");
-                            return;
-                        }
-
-                        if (gameToRemove.Players.Exists(p => p.Name == playerToRemove.Name && p.isIngame))
-                        {
-                            gameToRemove.RemovePlayer(playerToRemove.Name, playerToRemove.Account.Name);
-                            return;
-                        }
-
-                        if (gameToRemove.Players.Exists(p => p.Name == playerToRemove.Name && !p.isIngame))
-                        {
-                            gameToRemove.RemovePlayerCompletely(playerToRemove.Name, playerToRemove.Account.Name);
-                            return;
-                        }
-                    }
-                    else
-                        args.Player.SendErrorMessage("You aren't a hoster in any of the maps!");
+                    GameRemovePlayer(game, args);
                     break;
-                case "score": // /game score [game id]
-                    if (Games.Count == 0)
-                    {
-                        args.Player.SendErrorMessage("there's no game going on");
-                        return;
-                    }
-
-                    var thegame = Games[0];
-
-                    TShock.Utils.Broadcast(thegame.ShowScore(), Color.White);
+                case "score":
+                    TShock.Utils.Broadcast(game.ShowScore(), Color.White);
                     break;
-                case "edit": // /game edit score/payout <playername> <amount>
-                    if (Games.Count == 0)
-                    {
-                        args.Player.SendErrorMessage("there's no game going on");
-                        return;
-                    }
-
+                case "edit":
                     if (args.Parameters.Count < 4)
                     {
-                        args.Player.SendErrorMessage("not enough parameters!");
-                        args.Player.SendInfoMessage("/game edit score/payout <playername> <amount>");
+                        args.Player.SendInfoMessage("Usage: /game edit score/payout <playername> <amount>");
                         return;
                     }
-
-                    if (Games.Exists(game => game.isPlayerHoster(args.Player)))
-                    {
-                        SpleefGame gameToEdit = Games.Find(game => game.isPlayerHoster(args.Player));
-                        string playerNameToEdit = args.Parameters[2];
-                        Player playerToEdit = gameToEdit.FindPlayer(playerNameToEdit);
-
-                        if (playerToEdit == null)
-                        {
-                            args.Player.SendErrorMessage("this player isn't in the game!");
-                            return;
-                        }
-                        if (!int.TryParse(args.Parameters[3], out int amount))
-                        {
-                            args.Player.SendErrorMessage("invalid amount specified!");
-                            return;
-                        }
-                        switch (args.Parameters[1])
-                        {
-                            case "score":
-                                gameToEdit.EditPlayerScore(playerToEdit.Name, playerToEdit.AccountName, amount);
-                                break;
-                            case "payout":
-                                break;
-                            default:
-                                args.Player.SendErrorMessage("invalid edit type specified! Use score or payout.");
-                                break;
-                        }
-                    }
-                    else
-                        args.Player.SendErrorMessage("You aren't a hoster in any of the maps!");
+                    GameEditPlayer(game, args);
                     break;
-                case "bet": // /game bet open/close/off/pay
-                    if (Games.Count == 0)
-                    {
-                        args.Player.SendErrorMessage("there's no game going on");
-                        return;
-                    }
-
-                    if (Games.Exists(game => game.isPlayerHoster(args.Player)))
-                    {
-                        SpleefGame gameToBet = Games.Find(game => game.isPlayerHoster(args.Player));
-
-                        switch (args.Parameters[1])
-                        {
-                            case "open":
-                                gameToBet.isBettable = true;
-                                gameToBet.betsLocked = false;
-                                TSPlayer.All.SendMessage("The bets have been opened! Start placing your bets with /bet!", Color.SeaShell);
-                                return;
-                            case "close":
-                                gameToBet.betsLocked = true;
-                                TSPlayer.All.SendMessage("The bets are closed now!", Color.SeaShell);
-                                return;
-                            case "off":
-                                gameToBet.isBettable = false;
-                                gameToBet.betsLocked = true;
-                                gameToBet.Bets.Clear();
-                                TSPlayer.All.SendMessage("The bets have been opened! Start placing your bets with /bet!", Color.SeaShell);
-                                return;
-                            case "pay":
-                                gameToBet.PayoutBets();
-                                return;
-                            default:
-                                args.Player.SendErrorMessage("/game bet open|close|off|pay");
-                                return;
-                        }
-                    }
-                    break;
-                case "host": // /game host <playername>
+                case "bet":
                     if (args.Parameters.Count < 2)
                     {
-                        args.Player.SendErrorMessage("you need to specify the player's name that you want to give hoster perms for this");
-                    }
-
-                    if (Games.Count == 0)
-                    {
-                        args.Player.SendErrorMessage("there's no game going on");
+                        args.Player.SendInfoMessage("Usage: /game bet open|close|off|pay");
                         return;
                     }
-
-                    if (!Games.Exists(game => game.isPlayerHoster(args.Player)))
-                    {
-                        args.Player.SendErrorMessage("You aren't a hoster in any of the games!");
-                        return;
-                    }
-
-                    SpleefGame hostAddGame = Games.Find(game => game.isPlayerHoster(args.Player));
-                    var playerNameToHost = args.Parameters[1];
-                    if (!SpleefGame.isPlayerOnline(playerNameToHost, out TSPlayer playerToHost))
-                    {
-                        args.Player.SendErrorMessage("this player isn't online");
-                        return;
-                    }
-                    hostAddGame.Hosters.Add(playerToHost.Account.Name);
-                    args.Player.SendSuccessMessage($"Gave {playerToHost.Name} hoster perms for this game!");
-                    playerToHost.SendSuccessMessage("You now have hoster perms for this game!");
+                    GameEditBets(game, args);
+                    break;
+                case "host":
+                    //this one's for game specific perms if there's actually demand for that
                     break;
                 default:
-                    args.Player.SendErrorMessage("erm no");
                     break;
             }
         }
 
+        private static void GameEditBets(SpleefGame game, CommandArgs args)
+        {
+            switch (args.Parameters[1])
+            {
+                case "open":
+                    game.isBettable = true;
+                    game.betsLocked = false;
+                    TSPlayer.All.SendMessage("The bets have been opened! Start placing your bets with /bet!", Color.SeaShell);
+                    return;
+                case "close":
+                    game.betsLocked = true;
+                    TSPlayer.All.SendMessage("The bets are closed now!", Color.SeaShell);
+                    return;
+                case "off":
+                    game.isBettable = false;
+                    game.betsLocked = true;
+                    game.Bets.Clear();
+                    TSPlayer.All.SendMessage("The bets have been opened! Start placing your bets with /bet!", Color.SeaShell);
+                    return;
+                case "pay":
+                    game.PayoutBets();
+                    return;
+                default:
+                    args.Player.SendErrorMessage("/game bet open|close|off|pay");
+                    return;
+            }
+        }
+
+        private static void GameEditPlayer(SpleefGame game, CommandArgs args)
+        {
+            string playerNameToEdit = args.Parameters[2];
+            Player playerToEdit = game.FindPlayer(playerNameToEdit);
+
+            if (playerToEdit == null)
+            {
+                args.Player.SendErrorMessage("this player isn't in the game!");
+                return;
+            }
+            if (!int.TryParse(args.Parameters[3], out int amount))
+            {
+                args.Player.SendErrorMessage("invalid amount specified!");
+                return;
+            }
+            switch (args.Parameters[1])
+            {
+                case "score":
+                    game.EditPlayerScore(playerToEdit.Name, playerToEdit.AccountName, amount);
+                    break;
+                case "payout":
+                    break;
+                default:
+                    args.Player.SendErrorMessage("invalid edit type specified! Use score or payout.");
+                    break;
+            }
+        }
+
+        private static void GameRemovePlayer(SpleefGame game, CommandArgs args)
+        {
+            string playerNameToRemove = string.Join(" ", args.Parameters.Skip(1));
+
+            if (!isPlayerOnline(playerNameToRemove, out TSPlayer playerToRemove))
+            {
+                if (game.Players.Exists(p => p.Name == playerNameToRemove))
+                {
+                    Player player = game.Players.Find(p => p.Name == playerNameToRemove);
+                    game.RemovePlayer(playerNameToRemove, player.AccountName);
+                    return;
+                }
+                args.Player.SendErrorMessage("this player isn't online");
+                return;
+            }
+
+            if (game.Players.Exists(p => p.Name == playerToRemove.Name && p.isIngame))
+            {
+                game.RemovePlayer(playerToRemove.Name, playerToRemove.Account.Name);
+                return;
+            }
+
+            if (game.Players.Exists(p => p.Name == playerToRemove.Name && !p.isIngame))
+            {
+                game.RemovePlayerCompletely(playerToRemove.Name, playerToRemove.Account.Name);
+                return;
+            }
+        }
+
+        private static void GameAddPlayer(SpleefGame game, CommandArgs args)
+        {
+            string playerNameToAdd = string.Join(" ", args.Parameters.Skip(1));
+
+            if (!isPlayerOnline(playerNameToAdd, out TSPlayer playerToAdd))
+            {
+                args.Player.SendErrorMessage("this player isn't online");
+                return;
+            }
+
+            if (game.Players.Exists(p => p.Name == playerToAdd.Name && p.isIngame))
+            {
+                args.Player.SendErrorMessage("this player is already in the game!");
+                return;
+            }
+            game.AddPlayer(playerToAdd.Name, playerToAdd.Account.Name);
+        }
+
+        private static void GameStop(SpleefGame game, CommandArgs args)
+        {
+            if (game.isRound)
+            {
+                TShock.Utils.Broadcast("The round has been forcefully ended by a hoster!", Color.BlueViolet);
+                game.ForceStopRound();
+            }
+            else
+            {
+                TShock.Utils.Broadcast("The game has been forcefully ended by a hoster!", Color.BlueViolet);
+                game.EndGame();
+                Games.Remove(game);
+            }
+        }
+
+        private static SpleefGame FindGame(string username)
+        {
+            if (Games.Count == 0)
+                return null;
+            if (Games.Count == 1)
+                return Games[0];
+            if (HosterCurrentGameIds.TryGetValue(username, out int id))
+                return Games[id];
+            return null;
+        }
+
+        private static void GameTemplate(CommandArgs args)
+        {
+            string templateName = args.Parameters[1];
+            Arena arena = ArenaJson.LoadArena(templateName);
+            if (arena == null)
+            {
+                args.Player.SendErrorMessage("invalid template name");
+                return;
+            }
+
+            bool isJoinable = true;
+            bool isBettable = false;
+            if (args.Parameters.Contains("-join"))
+                isJoinable = true;
+            else if (args.Parameters.Contains("-nojoin"))
+                isJoinable = false;
+            if (args.Parameters.Contains("-bet"))
+                isBettable = true;
+            else if (args.Parameters.Contains("-nobet"))
+                isBettable = false;
+
+            SpleefGame game = new SpleefGame(arena, args.Player.Account.Name, isJoinable, isBettable);
+            Games.Add(game);
+            int gameID = Games.Count - 1;
+            HosterCurrentGameIds[args.Player.Account.Name] = gameID;
+            args.Player.SendSuccessMessage($"created a new game with the template name {templateName}! It has the id {gameID}");
+
+            if (isJoinable)
+            {
+                if (Games.Count > 1)
+                    TShock.Utils.Broadcast($"Game started! Join with /j {gameID}", Color.SeaShell);
+                else
+                    TShock.Utils.Broadcast($"Game started! Join with /j", Color.SeaShell);
+            }
+            else
+                TShock.Utils.Broadcast("Game started!", Color.SeaShell);
+            if (isBettable)
+                TShock.Utils.Broadcast("Start placing your bets! Bet with /bet add username amount", Color.SeaShell);
+        }
+
+        private static void GameStart(SpleefGame game, CommandArgs args)
+        {
+            if (Games.Count == 0)
+            {
+                args.Player.SendErrorMessage("there's no game going on");
+                return;
+            }
+
+            if (game.isRound)
+            {
+                args.Player.SendErrorMessage("there's already a round going on!");
+                return;
+            }
+
+            if (game.Players.Count < 2)
+            {
+                args.Player.SendErrorMessage("there needs to be at least 2 players in the game to start a round!");
+                return;
+            }
+
+            string mapName = args.Parameters[1];
+            int mapID;
+            if (int.TryParse(mapName, out mapID))
+            {
+                if (mapID < 0 || mapID >= game.Arena.Maps.Count)
+                {
+                    args.Player.SendErrorMessage("invalid map id!");
+                    return;
+                }
+                mapName = game.Arena.MapNames[mapID];
+            }
+            List<Gimmick> gimmicks = new List<Gimmick>();
+            for (int i = 2; i < args.Parameters.Count; i++)
+            {
+                string gimmickName = args.Parameters[i];
+                Gimmick gimmick;
+                if (int.TryParse(gimmickName, out int gimmickID))
+                {
+                    if (gimmickID < 0 || gimmickID >= game.Gimmicks.Count)
+                    {
+                        args.Player.SendErrorMessage("invalid gimmick id!");
+                        return;
+                    }
+                    gimmick = game.Gimmicks.ToList()[gimmickID].Value;
+                }
+                else
+                    gimmick = game.Gimmicks[gimmickName];
+                if (gimmick == null)
+                {
+                    args.Player.SendErrorMessage($"Gimmick {gimmickName} not found!");
+                    return;
+                }
+                gimmicks.Add(gimmick);
+            }
+            game.StartRound(gimmicks, mapName);
+        }
+
+        private static void ListStuff(CommandArgs args)
+        {
+            switch (args.Parameters[1])
+            {
+                case "gimmick":
+                    List<string> gimmicksList = GameConfig.GimmickJson.ListGimmickNames();
+                    args.Player.SendMessage("Gimmicks:", Color.OrangeRed);
+                    args.Player.SendInfoMessage(string.Join(", ", gimmicksList));
+                    break;
+                case "template":
+                    List<string> templates = GameConfig.ArenaJson.ListArenaNames();
+                    args.Player.SendMessage("Templates:", Color.OrangeRed);
+                    args.Player.SendInfoMessage(string.Join(", ", templates));
+                    break;
+                case "map":
+                    if (args.Parameters.Count < 3)
+                    {
+                        foreach (string arenaName in ArenaJson.ListArenaNames())
+                        {
+                            List<string> mapsList = MapJson.ListMapNames(arenaName);
+                            args.Player.SendMessage($"{arenaName}:", Color.OrangeRed);
+                            args.Player.SendInfoMessage(string.Join(", ", mapsList));
+                        }
+                        return;
+                    }
+                    string templateNameToList = args.Parameters[2];
+                    List<string> maps = GameConfig.MapJson.ListMapNames(templateNameToList);
+                    args.Player.SendMessage($"Maps for template {templateNameToList}:", Color.OrangeRed);
+                    args.Player.SendInfoMessage(string.Join(", ", maps));
+                    break;
+                default:
+                    args.Player.SendErrorMessage("invalid list type! Use gimmick, template or map.");
+                    break;
+            }
+        }
+
+        private static void SendHelp(TSPlayer player)
+        {
+            player.SendInfoMessage("/game list (gimmick, template, map <templatename>)");
+            player.SendInfoMessage("/game template <templateName> [isJoinable] [isBettable] - creates a new game. By default it's joinable and people can't place bets(bets aren't implemented yet).");
+            player.SendMessage("these commands only work if there's a game going on!", Color.OrangeRed);
+            player.SendInfoMessage("/game start <gimmickAmount> <list gimmicks> <map> or /game start <gimmick> <map> or  - starts a round");
+            player.SendInfoMessage("/game stop - ends the game (alias /game end), however if there's a round active, stops the round.");
+            player.SendInfoMessage("/game add <playername> - adds a player to the ongoing game");
+            player.SendInfoMessage("/game remove <playername> - removes a player from the game");
+            player.SendInfoMessage("/game score - shows the current score");
+            player.SendInfoMessage("/game edit score/payout <playername> <amount> - changes the player's score by the given amount");
+            player.SendInfoMessage("/game bet open/close/off/pay - opens/closes bets, turns them off completely or pays out the bets immediately");
+            player.SendInfoMessage("/game reload - reloads stuff duh, useful for bet payouts in 1v1s");
+        }
+        
         public static void JoinGame(CommandArgs args)
         {
             if (Games.Count == 0)
