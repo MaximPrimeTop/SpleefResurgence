@@ -11,11 +11,10 @@ namespace SpleefResurgence.Game
 
         public static void SetupConfig()
         {
-            if (!File.Exists(GimmickPath))
+            Directory.CreateDirectory(FolderPath);
+            Directory.CreateDirectory(ArenaPath);
+            if (!Directory.Exists(GimmickPath))
             {
-                Directory.CreateDirectory(FolderPath);
-                Directory.CreateDirectory(ArenaPath);
-
                 GimmickJson.SaveGimmicks(new()
                 {
                     ["normal"] = new GimmickNone()

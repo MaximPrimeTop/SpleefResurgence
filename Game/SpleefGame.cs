@@ -298,8 +298,11 @@ namespace SpleefResurgence.Game
         private Sidebar.ScoreSidebar scoreSidebar = new();
         private Sidebar.RoundSidebar roundSidebar = new();
 
+        private Logger logger;
+
         public SpleefGame(Arena arena, string hosterName, bool isJoinable = true, bool isBettable = false, bool is1v1 = false)
         {
+            logger = new();
             isRound = false;
             Arena = arena;
             Arena.Initialize();
@@ -312,6 +315,7 @@ namespace SpleefResurgence.Game
             Hosters = new() { hosterName };
             ServerApi.Hooks.ServerLeave.Register(Spleef.Instance, OnPlayerLeave);
             ServerApi.Hooks.GameUpdate.Register(Spleef.Instance, UpdateScoreSidebar);
+            logger.LogGameInfo(this);
         }
 
         private void UpdateScoreSidebar(EventArgs args)
@@ -375,11 +379,13 @@ namespace SpleefResurgence.Game
                 playerToAddBack.Name = name;
                 playerToAddBack.isIngame = true;
                 TShock.Utils.Broadcast($"{name} has joined back into the game!", Color.Green);
+                logger.Log($"[JOIN] {name} joined back.");
                 return;
             }
 
             Players.Add(new Player(name, accountName));
             TShock.Utils.Broadcast($"{name} has joined the game!", Color.Green);
+            logger.Log($"[JOIN] {name} joined.");
             return;
         }
 
@@ -395,6 +401,7 @@ namespace SpleefResurgence.Game
                 var playerToRemove = Players.Find(p => p.AccountName == accountName);
                 playerToRemove.isIngame = false;
                 TShock.Utils.Broadcast($"{name} has left the game!", Color.Red);
+                logger.Log($"[LEAVE] {name} left.");
                 return;
             }
         }
@@ -407,6 +414,8 @@ namespace SpleefResurgence.Game
                 SpleefCoin.MigrateUsersToSpleefDatabase();
                 SpleefCoin.AddCoins(playerToRemove.AccountName, playerToRemove.Score, false);
                 TShock.Utils.Broadcast($"{name} has been removed from the game!", Color.Red);
+                logger.Log($"[LEAVE] {name} removed.");
+                Players.Remove(playerToRemove);
                 return;
             }
         }
@@ -419,6 +428,7 @@ namespace SpleefResurgence.Game
                 string diffString = amount > 0 ? $"+{amount}" : amount.ToString();
                 playerToEdit.Score += amount;
                 TShock.Utils.Broadcast($"{name}'s score has been edited to {playerToEdit.Score}! ({diffString})", Color.Orange);
+                logger.Log($"[EDIT] {name}'s score changed from {playerToEdit.Score - amount} to {playerToEdit.Score}");
                 return;
             }
         }
@@ -434,25 +444,28 @@ namespace SpleefResurgence.Game
         public void SetBet(TSPlayer gambler, string name, int amount)
         {
             var player = FindPlayer(name);
-            if (player != null)
-            {
-                if (Bets.Exists(b => b.gamblerUsername == gambler.Account.Name && b.goat == player))
-                {
-                    var bet = Bets.Find(b => b.gamblerUsername == gambler.Account.Name && b.goat == player);
-                    bet.amount += amount;
-                    if (bet.amount <= 0)
-                    {
-                        gambler.SendSuccessMessage("Removed your entire bet!");
-                        Bets.Remove(bet);
-                        return;
-                    }
-                    gambler.SendSuccessMessage($"Edited your bet on {name}! In total making it {bet.amount}! (+{bet.payout})");
-                }
+            if (player == null)
+                return;
 
-                var newbet = new Bet(gambler.Account.Name, amount, player);
-                Bets.Add(newbet);
-                gambler.SendSuccessMessage($"Made a bet on {newbet.goat} - {newbet.amount}! (+{newbet.payout})");
+            if (Bets.Exists(b => b.gamblerUsername == gambler.Account.Name && b.goat == player))
+            {
+                var bet = Bets.Find(b => b.gamblerUsername == gambler.Account.Name && b.goat == player);
+                bet.amount += amount;
+                if (bet.amount <= 0)
+                {
+                    gambler.SendSuccessMessage("Removed your entire bet!");
+                    logger.Log($"[BET] {bet.gamblerUsername} removed their bet on {bet.goat}");
+                    Bets.Remove(bet);
+                    return;
+                }
+                gambler.SendSuccessMessage($"Edited your bet on {name}! In total making it {bet.amount}! (+{bet.payout})");
+                logger.Log($"[BET] {bet.gamblerUsername} changed their bet on {bet.goat} from {bet.amount - amount} to {bet.amount} (+{bet.payout})");
             }
+
+            var newbet = new Bet(gambler.Account.Name, amount, player);
+            Bets.Add(newbet);
+            gambler.SendSuccessMessage($"Made a bet on {newbet.goat} - {newbet.amount}! (+{newbet.payout})");
+            logger.Log($"[BET] {newbet.gamblerUsername} made a bet on {newbet.goat} - {newbet.amount} (+{newbet.payout})");
         }
 
         public void PayoutBets()
@@ -465,6 +478,7 @@ namespace SpleefResurgence.Game
                     bet.Payout(false);
             }
             Bets.Clear();
+            logger.Log($"[BET] All bets have been payed out.");
         }
 
         private int GeneratePaintItemID()
@@ -515,6 +529,7 @@ namespace SpleefResurgence.Game
         public void StartRound(List<Gimmick> gimmicks, string mapName)
         {
             TShock.Utils.Broadcast($"Round {RoundCounter} started", Color.DarkSeaGreen);
+            string log = $"[INFO] Round {RoundCounter} started ";
             ServerApi.Hooks.NetGetData.Register(Spleef.Instance, OnGetData);
             isRound = true;
             RoundCounter++;
@@ -558,6 +573,8 @@ namespace SpleefResurgence.Game
                 player.SetBuff(BuffID.Webbed, 200);
                 player.SendMessage($"[i:{CurrentMusicBoxID}] Playing {SongName} [i:{CurrentMusicBoxID}]", Color.LightPink);
             });
+            log += $"Map: {Arena.CurrentMap.Name} Gimmicks: {string.Join(", ", gimmicks.Select(g => g.AnnounceText).ToList())}";
+            logger.Log(log);
         }
 
         private void PlayerCountCheck()
@@ -609,7 +626,7 @@ namespace SpleefResurgence.Game
             InventoryEdit.AddArmor(plr, ItemID.LuckyHorseshoe);
             if (SpleefUserSettings.GetSettings(plr.Account.Name).GetMusicBox)
                 InventoryEdit.AddArmor(plr, CurrentMusicBoxID);
-
+            logger.Log($"[INFO] {gamePlayer.Name} died.");
             PlayerCountCheck();
         }
 
@@ -639,6 +656,7 @@ namespace SpleefResurgence.Game
                 player.isIngame = false;
                 TSPlayer.All.SendMessage($"{player.Name} has left the game midround! But he died so it's alright.", Color.LightYellow);
             }
+            logger.Log($"[LEAVE] {player.Name} left.");
         }
 
         public void StopRound()
@@ -657,9 +675,15 @@ namespace SpleefResurgence.Game
             var placements = string.Join(" ", RoundPlayers.Take(rewards.Length).Select((p, i) => $"{p.Name} got place {i + 1} ({rewards[i]} pts)"));
 
             if (!isSuicide)
+            {
                 TShock.Utils.Broadcast($"Round {RoundCounter - 1} ended! {placements}", Color.LimeGreen);
+                logger.Log($"[INFO] Round {RoundCounter - 1} ended.");
+            }
             else
+            {
                 TShock.Utils.Broadcast($"Round {RoundCounter - 1} ended! It's a suicide so {placements}", Color.DarkRed);
+                logger.Log($"[INFO] Round {RoundCounter - 1} ended in a suicide.");
+            }
             RoundEnd.TrySetResult(new(false, RoundPlayers[0].AccountName, isSuicide));
             RoundEnd = new();
             ServerApi.Hooks.NetGetData.Deregister(Spleef.Instance, OnGetData);
@@ -671,10 +695,13 @@ namespace SpleefResurgence.Game
             isRound = false;
             RoundEnd.TrySetResult(new(true, "", false));
             RoundEnd = new();
+            logger.Log($"[INFO] Round {RoundCounter - 1} ended (forced).");
         }
 
         public void EndGame()
         {
+            logger.Log($"[INFO] The game has ended.");
+            logger.LogGameInfo(this);
             SpleefCoin.MigrateUsersToSpleefDatabase();
             Players.ForEach(p => SpleefCoin.AddCoins(p.AccountName, p.Score, false));
             PayoutBets();

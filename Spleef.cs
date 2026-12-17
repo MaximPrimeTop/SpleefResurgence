@@ -74,6 +74,7 @@ namespace SpleefResurgence
         {
             GameConfig.SetupConfig();
 
+            Logger.Initialize();
             arenaEditor.Initialize();
             gimmickEditor.Initialize();
 
