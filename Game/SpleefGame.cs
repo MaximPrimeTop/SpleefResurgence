@@ -91,7 +91,7 @@ namespace SpleefResurgence.Game
         public bool is1v1 { get; set; }
 
         public string DefaultCustomLavariseCommand { get; set; } = "null";
-
+        [JsonIgnore]
         public List<string> MapNames { get; set; } = new();
         [JsonIgnore]
         public byte CurrentPaint;

@@ -3,6 +3,8 @@ using Terraria;
 using Terraria.ID;
 using TerrariaApi.Server;
 using TShockAPI;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 namespace SpleefResurgence.Game.Editor
 {
     public class ArenaEditor
@@ -46,7 +48,30 @@ namespace SpleefResurgence.Game.Editor
             public GimmickType CurrentGimmickType = GimmickType.None;
         }
 
+        class SubEditor
+        {
+            public int x;
+            public int y;
+            public int height;
+            public int width;
+        }
+
+        class MainEditor
+        {
+            public bool isSetup;
+            public int x;
+            public int y;
+            public int height;
+            public int width;
+            [JsonIgnore]
+            public SubEditor[] ActiveEditors;
+        }
+
         private Dictionary<int, PlayerEditor> PlayerEditors = new();
+
+        private MainEditor editor; 
+
+        private static readonly string ConfigPath = Path.Combine(TShock.SavePath, "Spleef", "config.json");
 
         public void Initialize()
         {
@@ -54,6 +79,21 @@ namespace SpleefResurgence.Game.Editor
             Commands.ChatCommands.Add(new Command("spleef.edit.map", MapEdit, "map"));
             GetDataHandlers.TileEdit.Register(OnTileEdit);
             ServerApi.Hooks.ServerChat.Register(Spleef.Instance, OnServerChat);
+            if (!File.Exists(ConfigPath))
+            {
+                editor = new MainEditor
+                {
+                    isSetup = false,
+                    x = 0,
+                    y = 0,
+                    width = 0,
+                    height = 0
+                };
+                var options = new JsonSerializerOptions() { WriteIndented = true };
+                File.WriteAllText(ConfigPath, JsonSerializer.Serialize(editor, options));
+            }
+            else
+                editor = JsonSerializer.Deserialize<MainEditor>(File.ReadAllText(ConfigPath));
         }
 
         private void DeletePlayerBuff(TSPlayer player, int buffID)
@@ -155,27 +195,37 @@ namespace SpleefResurgence.Game.Editor
             var player = args.Player;
             if (args.Parameters.Count < 1)
             {
-                args.Player.SendErrorMessage("Usage: /arena help");
+                player.SendErrorMessage("Usage: /arena help");
                 return;
             }
             if (!PlayerEditors.ContainsKey(player.Index))
                 PlayerEditors.Add(player.Index, new PlayerEditor());
             if (args.Parameters[0] == "help")
             {
-                player.SendInfoMessage("help mesgeae");
+                player.SendInfoMessage("/arena new <arenaName> [is1v1] - create new arena (will immediately put you in edit mode)");
+                player.SendInfoMessage("/arena edit <arenaName> - edit an arena (also edit mode btw)");
+                player.SendInfoMessage("/arena delete <arenaName> - delete an arena");
+                player.SendInfoMessage("/arena info <arenaName> - see details for an arena");
+                player.SendInfoMessage("/arena addmap <arenaName> <mapName> - adds a map to be used in an arena");
+                player.SendInfoMessage("/arena setup - set up the main area where you'll be editing maps and stuff (you only have to do this once)");
                 return;
             }
             else if (args.Parameters[0] == "new")
             {
                 if (args.Parameters.Count < 2)
                 {
-                    args.Player.SendErrorMessage("Usage: /arena new <arenaName> [is1v1]");
+                    player.SendErrorMessage("Usage: /arena new <arenaName> [is1v1]");
+                    return;
+                }
+                if (!editor.isSetup)
+                {
+                    player.SendErrorMessage("hi set up the editor first!11!11");
                     return;
                 }
                 string arenaName = args.Parameters[1];
                 if (GameConfig.ArenaJson.ListArenaNames().Contains(arenaName))
                 {
-                    args.Player.SendErrorMessage($"Arena {arenaName} already exists.");
+                    player.SendErrorMessage($"Arena {arenaName} already exists.");
                     return;
                 }
                 bool is1v1 = false;
@@ -192,14 +242,14 @@ namespace SpleefResurgence.Game.Editor
                             is1v1 = false;
                             break;
                         default:
-                            args.Player.SendErrorMessage($"not sure what you meant by {args.Parameters[2]}, for that field you can type 1, true, 0, false.");
-                            args.Player.SendErrorMessage("Usage: /arena new <arenaName> [is1v1]");
+                            player.SendErrorMessage($"not sure what you meant by {args.Parameters[2]}, for that field you can type 1, true, 0, false.");
+                            player.SendErrorMessage("Usage: /arena new <arenaName> [is1v1]");
                             return;
                     }
                 }
                 Arena arena = new(arenaName, 0, 0, 0, 0, new(), is1v1);
                 GameConfig.ArenaJson.SaveArena(arena);
-                args.Player.SendSuccessMessage($"Created a new arena {arenaName}");
+                player.SendSuccessMessage($"Created a new arena {arenaName}");
                 StartArenaEditing(player, arena);
                 return;
             }
@@ -207,78 +257,85 @@ namespace SpleefResurgence.Game.Editor
             {
                 if (args.Parameters.Count < 2)
                 {
-                    args.Player.SendErrorMessage("Usage: /arena delete <arenaName>");
+                    player.SendErrorMessage("Usage: /arena delete <arenaName>");
                     return;
                 }
                 string arenaToDelete = args.Parameters[1];
                 if (GameConfig.ArenaJson.DeleteArena(arenaToDelete))
-                    args.Player.SendSuccessMessage($"Deleted arena {arenaToDelete}");
+                    player.SendSuccessMessage($"Deleted arena {arenaToDelete}");
                 else
-                    args.Player.SendErrorMessage($"Arena {arenaToDelete} does not exist.");
+                    player.SendErrorMessage($"Arena {arenaToDelete} does not exist.");
             }
             else if (args.Parameters[0] == "info")
             {
                 if (args.Parameters.Count < 2)
                 {
-                    args.Player.SendErrorMessage("Usage: /arena info <arenaName>");
+                    player.SendErrorMessage("Usage: /arena info <arenaName>");
                     return;
                 }
                 string arenaName = args.Parameters[1];
                 if (!GameConfig.ArenaJson.ListArenaNames().Contains(arenaName))
                 {
-                    args.Player.SendErrorMessage($"Arena {arenaName} does not exist.");
+                    player.SendErrorMessage($"Arena {arenaName} does not exist.");
                     return;
                 }
                 Arena arena = GameConfig.ArenaJson.LoadArena(arenaName);
-                args.Player.SendInfoMessage($"Arena {arena.Name}:");
-                args.Player.SendInfoMessage($"- Pos: {arena.TilePositionX}, {arena.TilePositionY}");
-                args.Player.SendInfoMessage($"- Size: {arena.Width}x{arena.Height}");
-                args.Player.SendInfoMessage($"- Default lavarise command: {arena.DefaultCustomLavariseCommand}");
-                args.Player.SendInfoMessage($"- Maps: {string.Join(", ", arena.MapNames)}");
-                args.Player.SendInfoMessage($"- 1v1: {arena.is1v1}");
+                player.SendInfoMessage($"Arena {arena.Name}:");
+                player.SendInfoMessage($"- Pos: {arena.TilePositionX}, {arena.TilePositionY}");
+                player.SendInfoMessage($"- Size: {arena.Width}x{arena.Height}");
+                player.SendInfoMessage($"- Default lavarise command: {arena.DefaultCustomLavariseCommand}");
+                player.SendInfoMessage($"- Maps: {string.Join(", ", GameConfig.MapJson.ListMapNames(arena.Name))}");
+                player.SendInfoMessage($"- 1v1: {arena.is1v1}");
             }
             else if (args.Parameters[0] == "edit")
             {
                 if (args.Parameters.Count < 2)
                 {
-                    args.Player.SendErrorMessage("Usage: /arena edit <arenaName>");
+                    player.SendErrorMessage("Usage: /arena edit <arenaName>");
                     return;
                 }
-
+                if (!editor.isSetup)
+                {
+                    player.SendErrorMessage("hi set up the editor first!11!11");
+                    return;
+                }
                 if (!GameConfig.ArenaJson.ListArenaNames().Contains(args.Parameters[1]))
                 {
-                    args.Player.SendErrorMessage($"Arena {args.Parameters[1]} does not exist.");
+                    player.SendErrorMessage($"Arena {args.Parameters[1]} does not exist.");
                     return;
                 }
                 Arena arenaToEdit = GameConfig.ArenaJson.LoadArena(args.Parameters[1]);
                 StartArenaEditing(player, arenaToEdit);
             }
-
             else if (args.Parameters[0] == "addmap")
             {
                 if (args.Parameters.Count < 3)
                 {
-                    args.Player.SendErrorMessage("Usage: /arena addmap <arenaName> <mapName>");
+                    player.SendErrorMessage("Usage: /arena addmap <arenaName> <mapName>");
                     return;
                 }
                 if (!GameConfig.ArenaJson.ListArenaNames().Contains(args.Parameters[1]))
                 {
-                    args.Player.SendErrorMessage($"Arena {args.Parameters[1]} does not exist.");
+                    player.SendErrorMessage($"Arena {args.Parameters[1]} does not exist.");
                     return;
                 }
                 if (!GameConfig.MapJson.ListMapNames(args.Parameters[1]).Contains(args.Parameters[2]))
                 {
-                    args.Player.SendErrorMessage($"Map {args.Parameters[2]} does not exist for arena {args.Parameters[1]}.");
+                    player.SendErrorMessage($"Map {args.Parameters[2]} does not exist for arena {args.Parameters[1]}.");
                     return;
                 }
                 Arena arena = GameConfig.ArenaJson.LoadArena(args.Parameters[1]);
                 arena.MapNames.Add(args.Parameters[2]);
                 GameConfig.ArenaJson.SaveArena(arena);
-                args.Player.SendSuccessMessage($"Added map {args.Parameters[2]} to arena {args.Parameters[1]}");
+                player.SendSuccessMessage($"Added map {args.Parameters[2]} to arena {args.Parameters[1]}");
+            }
+            else if (args.Parameters[0] == "setup")
+            {
+                player.SendInfoMessage("yeah sorry but no just edit the config pretty please i dont feel like coding this yet");
             }
             else
             {
-                args.Player.SendErrorMessage("idfk what you said");
+                player.SendErrorMessage("idfk what you said");
             }
         }
 
@@ -560,19 +617,26 @@ namespace SpleefResurgence.Game.Editor
                 PlayerEditors.Add(player.Index, new PlayerEditor());
             if (args.Parameters.Count < 1)
             {
-                args.Player.SendErrorMessage("Usage: /map help");
+                player.SendErrorMessage("Usage: /map help");
                 return;
             }
             if (args.Parameters[0] == "help")
             {
-                player.SendInfoMessage("help msegae");
+                player.SendInfoMessage("/map new <arenaName> <mapName> - create a new map (will immediately put you in edit mode)");
+                player.SendInfoMessage("/map edit <arenaName> <mapName> - edit a map (also edit mode btw)");
+                player.SendInfoMessage("/map delete <arenaName> <mapName> - delete a map");
                 return;
             }
             else if (args.Parameters[0] == "new")
             {
                 if (args.Parameters.Count < 3)
                 {
-                    args.Player.SendErrorMessage("Usage: /map new <arenaName> <mapName>");
+                    player.SendErrorMessage("Usage: /map new <arenaName> <mapName>");
+                    return;
+                }
+                if (!editor.isSetup)
+                {
+                    player.SendErrorMessage("hi set up the editor first!11!11");
                     return;
                 }
                 string mapName = args.Parameters[2];
@@ -581,22 +645,22 @@ namespace SpleefResurgence.Game.Editor
                 var arena = GameConfig.ArenaJson.LoadArena(arenaName);
                 if (arena == null)
                 {
-                    args.Player.SendErrorMessage($"Arena {arenaName} does not exist.");
+                    player.SendErrorMessage($"Arena {arenaName} does not exist.");
                     return;
                 }
 
                 if (GameConfig.MapJson.ListMapNames(arenaName).Contains(mapName))
                 {
-                    args.Player.SendErrorMessage($"Map {mapName} already exists for the arena {arenaName}.");
+                    player.SendErrorMessage($"Map {mapName} already exists for the arena {arenaName}.");
                     return;
                 }
 
                 Map map = new(mapName, "", player.Account.Name, RiseType.Lava, new(), new());
 
                 GameConfig.MapJson.SaveMap(map, arenaName);
-                args.Player.SendSuccessMessage($"Created a new map {mapName}");
+                player.SendSuccessMessage($"Created a new map {mapName}");
                 if (arena.is1v1)
-                    args.Player.SendInfoMessage("This is a 1v1 arena. Make sure the map has at least 2 spawn points.");
+                    player.SendInfoMessage("This is a 1v1 arena. Make sure the map has at least 2 spawn points.");
                 StartMapEditing(player, map, arenaName);
                 return;
             }
@@ -604,58 +668,63 @@ namespace SpleefResurgence.Game.Editor
             {
                 if (args.Parameters.Count < 3)
                 {
-                    args.Player.SendErrorMessage("Usage: /map delete <arenaName> <mapName>");
+                    player.SendErrorMessage("Usage: /map delete <arenaName> <mapName>");
                     return;
                 }
                 string mapName = args.Parameters[2];
                 string arenaName = args.Parameters[1];
                 if (!GameConfig.ArenaJson.ListArenaNames().Contains(arenaName))
                 {
-                    args.Player.SendErrorMessage($"Arena {arenaName} does not exist.");
+                    player.SendErrorMessage($"Arena {arenaName} does not exist.");
                     return;
                 }
                 if (!GameConfig.MapJson.ListMapNames(arenaName).Contains(mapName))
                 {
-                    args.Player.SendErrorMessage($"Map {mapName} does not exist for the arena {arenaName}.");
+                    player.SendErrorMessage($"Map {mapName} does not exist for the arena {arenaName}.");
                     return;
                 }
 
                 if (player.Account.Name != GameConfig.MapJson.LoadMap(arenaName, mapName).OwnerName && !player.HasPermission("spleef.edit.admin"))
                 {
-                    args.Player.SendErrorMessage($"You do not have permission to delete maps that are not made by you");
+                    player.SendErrorMessage($"You do not have permission to delete maps that are not made by you");
                     return;
                 }
 
                 if (!GameConfig.MapJson.DeleteMap(arenaName, mapName))
                 {
-                    args.Player.SendErrorMessage($"Failed to delete map {mapName} from arena {arenaName}");
+                    player.SendErrorMessage($"Failed to delete map {mapName} from arena {arenaName}");
                     return;
                 }
-                args.Player.SendSuccessMessage($"Deleted map {mapName} from arena {arenaName}");
+                player.SendSuccessMessage($"Deleted map {mapName} from arena {arenaName}");
             }
             else if (args.Parameters[0] == "edit")
             {
                 if (args.Parameters.Count < 3)
                 {
-                    args.Player.SendErrorMessage("Usage: /map edit <arenaName> <mapName>");
+                    player.SendErrorMessage("Usage: /map edit <arenaName> <mapName>");
+                    return;
+                }
+                if (!editor.isSetup)
+                {
+                    player.SendErrorMessage("hi set up the editor first!11!11");
                     return;
                 }
                 string arenaName = args.Parameters[1];
                 string mapName = args.Parameters[2];
                 if (!GameConfig.ArenaJson.ListArenaNames().Contains(arenaName))
                 {
-                    args.Player.SendErrorMessage($"Arena {arenaName} does not exist.");
+                    player.SendErrorMessage($"Arena {arenaName} does not exist.");
                     return;
                 }
                 if (!GameConfig.MapJson.ListMapNames(arenaName).Contains(mapName))
                 {
-                    args.Player.SendErrorMessage($"Map {mapName} does not exist for the arena {arenaName}.");
+                    player.SendErrorMessage($"Map {mapName} does not exist for the arena {arenaName}.");
                     return;
                 }
                 Map mapToEdit = GameConfig.MapJson.LoadMap(arenaName, mapName);
                 if (player.Account.Name != mapToEdit.OwnerName && !player.HasPermission("spleef.edit.admin"))
                 {
-                    args.Player.SendErrorMessage($"You do not have permission to edit maps that are not made by you");
+                    player.SendErrorMessage($"You do not have permission to edit maps that are not made by you");
                     return;
                 }
                 StartMapEditing(player, mapToEdit, arenaName);
