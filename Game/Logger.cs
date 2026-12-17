@@ -26,10 +26,23 @@ namespace SpleefResurgence.Game
             File.AppendAllText(LogPath, LogTime + " " + message + "\n");
         }
 
+        public void LogScore(List<Player> Players)
+        {
+            string gameScore = "[GAMEINFO] Score:\n";
+            Players = Players.OrderByDescending(p => p.Score).ToList();
+            foreach (var player in Players)
+            {
+                gameScore += player.Name;
+                if (player.Name != player.AccountName)
+                    gameScore += $"({player.AccountName})";
+                gameScore += $" : {player.Score}\n";
+            }
+            Log(gameScore);
+        }
+
         public void LogGameInfo(SpleefGame game)
         {
-            string LogTime = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss");
-            string gameInfo = " [GAMEINFO]\n";
+            string gameInfo = "[GAMEINFO]\n";
             if (game.Hosters.Count == 0)
                 gameInfo += "Game created aoutomatically\n";
             else
@@ -40,7 +53,7 @@ namespace SpleefResurgence.Game
                 $"Duel: {game.is1v1}\n" +
                 $"Joinable: {game.isJoinable}\n" +
                 $"Bettable: {game.isBettable}\n";
-            File.AppendAllText(LogPath, LogTime + gameInfo + "\n");
+            Log(gameInfo);
         }
     }
 }

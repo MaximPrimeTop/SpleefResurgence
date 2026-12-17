@@ -701,7 +701,7 @@ namespace SpleefResurgence.Game
         public void EndGame()
         {
             logger.Log($"[INFO] The game has ended.");
-            logger.LogGameInfo(this);
+            logger.LogScore(Players);
             SpleefCoin.MigrateUsersToSpleefDatabase();
             Players.ForEach(p => SpleefCoin.AddCoins(p.AccountName, p.Score, false));
             PayoutBets();
